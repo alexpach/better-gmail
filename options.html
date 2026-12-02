@@ -26,6 +26,8 @@
         --c-btn-border: rgba(60,64,67,0.28);
         --c-btn-hover: #f6f9fe;
         --c-row-border: rgba(60,64,67,0.1);
+        --c-input-bg: #fff;
+        --c-input-border: rgba(60,64,67,0.28);
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -45,6 +47,8 @@
           --c-btn-border: rgba(255,255,255,0.16);
           --c-btn-hover: #3c4043;
           --c-row-border: rgba(255,255,255,0.12);
+          --c-input-bg: #303134;
+          --c-input-border: rgba(255,255,255,0.2);
         }
       }
 
@@ -56,7 +60,7 @@
         background: var(--c-bg);
       }
 
-      .page { max-width: 860px; margin: 0 auto; padding: 24px; }
+      .page { max-width: 980px; margin: 0 auto; padding: 24px; }
 
       /* Header like Chrome settings */
       .header {
@@ -82,19 +86,52 @@
 
       .section { margin-top: 20px; }
       .card { background: var(--c-card-bg); border:1px solid var(--c-card-border); border-radius:12px; padding: 8px 0; }
-      .card-header { display:flex; align-items:center; justify-content: space-between; padding: 12px 16px; min-height: 44px; }
+      .card-header { display:flex; align-items:center; justify-content: space-between; padding: 12px 16px; min-height: 44px; gap: 12px; }
       .card h2 { font-size: 1rem; font-weight: 600; margin: 0; color: var(--c-text); }
+      .add-controls { display: flex; gap: 8px; align-items: center; }
+
+      select, input[type="text"] {
+        appearance: none;
+        border: 1px solid var(--c-input-border);
+        background: var(--c-input-bg);
+        color: var(--c-text);
+        border-radius: 8px;
+        padding: 6px 10px;
+        font-size: 0.9rem;
+        font-family: inherit;
+      }
+      select { padding-right: 24px; }
+      input[type="text"]:focus, select:focus { outline: 2px solid var(--c-accent-muted); outline-offset: 0; }
+      input[type="color"] {
+        appearance: none; border: 1px solid var(--c-input-border); background: var(--c-input-bg);
+        width: 32px; height: 28px; padding: 2px; border-radius: 6px; cursor: pointer;
+      }
 
       /* List rows */
       ul { list-style: none; padding: 0; margin: 0; }
       li {
-        display: grid; grid-template-columns: 28px 1fr auto; align-items: center;
-        gap: 12px; padding: 12px 16px; border-top: 1px solid var(--c-row-border);
+        display: grid;
+        grid-template-columns: 24px 36px 40px minmax(110px, 0.6fr) minmax(180px, 1.4fr) 96px 32px;
+        align-items: center;
+        gap: 10px; padding: 10px 16px; border-top: 1px solid var(--c-row-border);
       }
       li:first-child { border-top: none; }
       li[draggable="true"] .handle { cursor: grab; user-select: none; color: var(--c-muted); }
       li.drag-over { outline: 2px dashed #8ab4f8; outline-offset: -6px; }
-      .name { font-size: 0.98rem; }
+      li .in-name, li .in-query { width: 100%; box-sizing: border-box; }
+      li .in-query { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
+      .del {
+        appearance: none; border: none; background: none; color: var(--c-muted);
+        font-size: 1.1rem; cursor: pointer; border-radius: 6px; width: 28px; height: 28px; line-height: 1;
+      }
+      .del:hover { background: var(--c-btn-hover); color: #d93025; }
+      .del[disabled] { visibility: hidden; }
+
+      .cols {
+        display: grid;
+        grid-template-columns: 24px 36px 40px minmax(110px, 0.6fr) minmax(180px, 1.4fr) 96px 32px;
+        gap: 10px; padding: 4px 16px 8px; color: var(--c-muted); font-size: 0.8rem;
+      }
 
       /* Toggle switch */
       .switch { position: relative; width: 36px; height: 20px; display: inline-block; }
@@ -109,8 +146,6 @@
       }
 
       .hint { color: var(--c-muted); font-size: 0.9rem; padding: 8px 16px 12px; }
-
-      /* No bottom status row; feedback appears in header pill */
     </style>
   </head>
   <body>
@@ -128,63 +163,37 @@
 
       <section class="section card">
         <div class="card-header">
-          <h2>Sidebar Items</h2>
-          <span class="pill pill-ok pill-status" id="save-pill" role="status" aria-live="polite"></span>
+          <h2>Shortcuts &amp; Tabs</h2>
+          <div class="add-controls">
+            <span class="pill pill-ok pill-status" id="save-pill" role="status" aria-live="polite"></span>
+            <select id="preset-select" aria-label="Preset">
+              <option value="">Custom…</option>
+              <option value="unread">Unread</option>
+              <option value="yellow">Yellow star</option>
+              <option value="red">Red star</option>
+              <option value="green">Green star</option>
+              <option value="blue">Blue star</option>
+              <option value="purple">Purple star</option>
+              <option value="attachments">Attachments</option>
+              <option value="week">Last 7 days</option>
+              <option value="inbox-unread">Unread in inbox</option>
+            </select>
+            <button id="add" type="button" class="btn">+ Add</button>
+          </div>
         </div>
-        <div class="hint">Toggle items on or off and drag to reorder.</div>
-        <ul id="rows-list">
-          <li data-key="unread" draggable="true">
-            <span class="handle" aria-hidden="true">⋮⋮</span>
-            <span class="name">Unread</span>
-            <label class="switch" aria-label="Enable Unread">
-              <input type="checkbox" id="cb-unread" />
-              <span class="track"></span>
-            </label>
-          </li>
-          <li data-key="yellow" draggable="true">
-            <span class="handle" aria-hidden="true">⋮⋮</span>
-            <span class="name">Yellow Star</span>
-            <label class="switch" aria-label="Enable Yellow Star">
-              <input type="checkbox" id="cb-yellow" />
-              <span class="track"></span>
-            </label>
-          </li>
-          <li data-key="red" draggable="true">
-            <span class="handle" aria-hidden="true">⋮⋮</span>
-            <span class="name">Red Star</span>
-            <label class="switch" aria-label="Enable Red Star">
-              <input type="checkbox" id="cb-red" />
-              <span class="track"></span>
-            </label>
-          </li>
-          <li data-key="green" draggable="true">
-            <span class="handle" aria-hidden="true">⋮⋮</span>
-            <span class="name">Green Star</span>
-            <label class="switch" aria-label="Enable Green Star">
-              <input type="checkbox" id="cb-green" />
-              <span class="track"></span>
-            </label>
-          </li>
-          <li data-key="blue" draggable="true">
-            <span class="handle" aria-hidden="true">⋮⋮</span>
-            <span class="name">Blue Star</span>
-            <label class="switch" aria-label="Enable Blue Star">
-              <input type="checkbox" id="cb-blue" />
-              <span class="track"></span>
-            </label>
-          </li>
-          <li data-key="purple" draggable="true">
-            <span class="handle" aria-hidden="true">⋮⋮</span>
-            <span class="name">Purple Star</span>
-            <label class="switch" aria-label="Enable Purple Star">
-              <input type="checkbox" id="cb-purple" />
-              <span class="track"></span>
-            </label>
-          </li>
-        </ul>
+        <div class="hint">
+          Each item can appear in Gmail's left <b>sidebar</b>, as an inbox <b>tab</b> next to
+          Primary/Promotions, or <b>both</b>. Query uses Gmail search syntax, e.g. <code>label:investors OR from:@sequoia.com</code>.
+          Drag to reorder. Changes apply instantly.
+        </div>
+        <div class="cols" aria-hidden="true">
+          <span></span><span>On</span><span>Color</span><span>Name</span><span>Search query</span><span>Show as</span><span></span>
+        </div>
+        <ul id="rows-list"></ul>
       </section>
     </div>
 
+    <script src="settings.js"></script>
     <script src="options.js"></script>
   </body>
   </html>

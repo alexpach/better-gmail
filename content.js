@@ -1,126 +1,83 @@
-// content.js — Unread + Yellow ★ (stable insert once, no observers)
+// content.js — sidebar rows + custom inbox tabs, driven by BGS settings (settings.js)
 (function () {
-  // User options (enabled + order) support
-  var DEFAULT_SETTINGS = {
-    order: ["unread", "yellow", "red", "green", "blue", "purple"],
-    enabled: {
-      unread: true,
-      yellow: true,
-      red: true,
-      green: true,
-      blue: true,
-      purple: true,
-    },
-  };
-  var STORAGE_KEY = "betterGmailSidebar";
-
-  var UNREAD_ID = "BVid1";
-  var UNREAD_INNER_ID = "BVid2";
-  var YELLOW_ID = "YVid1";
-  var YELLOW_INNER_ID = "YVid2";
-  var RED_ID = "RSid1";
-  var RED_INNER_ID = "RSid2";
-  var GREEN_ID = "GSid1";
-  var GREEN_INNER_ID = "GSid2";
-  var BLUE_ID = "BSid1";
-  var BLUE_INNER_ID = "BSid2";
-  var PURPLE_ID = "PSid1";
-  var PURPLE_INNER_ID = "PSid2";
+  var ROW_PREFIX = "bgs-row-";
+  var TAB_CLASS = "bgs-tab";
+  var OWN_STRIP_ID = "bgs-strip";
 
   function listRoot() {
     return document.getElementsByClassName("TK")[0];
   }
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  function isActive(hash) {
-    return decodeURIComponent(location.hash || "") === hash;
+  var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+
+  // Gmail hash encodes spaces as "+" (e.g. #search/is:unread+has:attachment).
+  function canonicalHash() {
+    try {
+      return decodeURIComponent(location.hash || "").replace(/\+/g, " ");
+    } catch (e) {
+      return location.hash || "";
+    }
+  }
+  function searchHash(query) {
+    return "#search/" + encodeURIComponent(query);
+  }
+  function itemActive(item) {
+    return !!item.query && canonicalHash() === "#search/" + item.query;
   }
 
   // Decide icon color based on Gmail theme. On light backgrounds use #454746,
   // on dark backgrounds keep icons white for sufficient contrast.
   function computeIconColor() {
     try {
-      var label = document.querySelector('.TK .aim .nU');
+      var label = document.querySelector(".TK .aim .nU");
       var cs = label && window.getComputedStyle(label);
       if (cs) {
-        var m = (cs.color || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        var m = (cs.color || "").match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
         if (m) {
           var r = parseInt(m[1], 10), g = parseInt(m[2], 10), b = parseInt(m[3], 10);
           var brightness = (r * 299 + g * 587 + b * 114) / 1000; // 0..255
-          // If label text is very bright, assume dark theme; keep icon white.
-          if (brightness > 200) return '#ffffff';
+          if (brightness > 200) return "#ffffff";
         }
       }
     } catch (e) {}
-    return '#454746';
+    return "#454746";
   }
 
-  // Apply icon color via CSS variable for safer theming overrides
   function applyIconThemeVar() {
     try {
-      var color = computeIconColor();
-      document.documentElement.style.setProperty('--bgs-icon', color);
+      document.documentElement.style.setProperty("--bgs-icon", computeIconColor());
     } catch (e) {}
   }
 
-  // Lightweight debounce helper
   function debounce(fn, wait) {
     var t = null;
     return function () {
       if (t) clearTimeout(t);
-      var args = arguments;
-      var self = this;
-      t = setTimeout(function () {
-        fn.apply(self, args);
-      }, wait);
+      var args = arguments, self = this;
+      t = setTimeout(function () { fn.apply(self, args); }, wait);
     };
   }
 
-  function normalizeSettings(s) {
-    var known = DEFAULT_SETTINGS.order.slice();
-    var set = new Set(known);
-    var order = Array.isArray(s && s.order) ? s.order.filter(function (k) { return set.has(k); }) : known.slice();
-    // Ensure all keys appear exactly once
-    known.forEach(function (k) { if (order.indexOf(k) === -1) order.push(k); });
-    var enabled = Object.assign({}, DEFAULT_SETTINGS.enabled, s && s.enabled);
-    return { order: order, enabled: enabled };
+  var cachedSettings = null;
+  async function getItems() {
+    if (!cachedSettings) cachedSettings = await BGS.get();
+    return cachedSettings.items;
   }
-
-  function getSettings() {
-    return new Promise(function (resolve) {
-      try {
-        if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.sync) {
-          chrome.storage.sync.get(STORAGE_KEY, function (obj) {
-            resolve(normalizeSettings(obj && obj[STORAGE_KEY]));
-          });
-        } else {
-          resolve(DEFAULT_SETTINGS);
-        }
-      } catch (e) {
-        resolve(DEFAULT_SETTINGS);
-      }
-    });
+  function invalidateSettings() {
+    cachedSettings = null;
   }
 
   // Wait until the sidebar stops changing before inserting (prevents flicker/dupes)
-  async function waitForStableTK(
-    maxMs = 2000,
-    probeEvery = 150,
-    stableNeeded = 4
-  ) {
-    const start = Date.now();
-    let lastSig = null,
-      stable = 0;
+  async function waitForStableTK(maxMs, probeEvery, stableNeeded) {
+    maxMs = maxMs || 2000; probeEvery = probeEvery || 150; stableNeeded = stableNeeded || 4;
+    var start = Date.now(), lastSig = null, stable = 0;
     while (Date.now() - start < maxMs) {
-      const root = listRoot();
-      if (!root) {
-        await sleep(probeEvery);
-        continue;
-      }
-      const labels = Array.from(root.querySelectorAll(".aim .nU"))
+      var root = listRoot();
+      if (!root) { await sleep(probeEvery); continue; }
+      var labels = Array.from(root.querySelectorAll(".aim .nU"))
         .slice(0, 8)
-        .map((s) => (s.textContent || "").trim())
+        .map(function (s) { return (s.textContent || "").trim(); })
         .join("|");
-      const sig = root.childElementCount + ":" + labels;
+      var sig = root.childElementCount + ":" + labels;
       if (sig === lastSig) {
         if (++stable >= stableNeeded) return root;
       } else {
@@ -132,218 +89,76 @@
     return listRoot();
   }
 
+  // ---------------------------------------------------------------------------
+  // Sidebar rows
   // Key selector reference:
   // - Sidebar root: `.TK`
   // - Row container: `.aim` (active gets `.ain`)
   // - Inner wrapper: `.TO` (active adds `.nZ.aiq`)
   // - Row parts: icon box `.qj`, content `.aio`, label `.nU`, right `.nL`
+  // ---------------------------------------------------------------------------
 
-  function buildUnreadRow() {
-    var base = window.location.origin + window.location.pathname;
-    var url = base + "#search/is%3Aunread";
-    var active = isActive("#search/is:unread");
-    var label = "Unread"; // Localization removed: use English consistently
+  var SVG_PATHS = {
+    star: "M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z",
+    // Material "mark_email_unread"
+    unread:
+      "M22 8.98V18c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2h10.1c-.06.32-.1.66-.1 1 0 1.48.65 2.79 1.67 3.71L12 11 4 6v2l8 5 5.3-3.32c.54.2 1.1.32 1.7.32 1.13 0 2.16-.39 3-1.02zM16 5c0 1.66 1.34 3 3 3s3-1.34 3-3-1.34-3-3-3-3 1.34-3 3z",
+  };
 
-    var uMain = document.createElement("div");
-    uMain.id = UNREAD_ID;
-    uMain.className = active ? "aim ain" : "aim";
-
-    var uInner1 = document.createElement("div");
-    uInner1.id = UNREAD_INNER_ID;
-    uInner1.className = active ? "TO aS3 nZ aiq" : "TO aS3";
-    uInner1.setAttribute("data-tooltip", "Unread");
-    uInner1.setAttribute("data-tooltip-align", "r");
-
-    var uInner2 = document.createElement("div");
-    uInner2.className = "TN UKr6le";
-    var uIcon = document.createElement("div");
-    uIcon.className = "qj";
-    var uWrap = document.createElement("div");
-    uWrap.className = "aio UKr6le";
-    var uSpan = document.createElement("span");
-    uSpan.className = "nU";
-
-    var uA = document.createElement("a");
-    uA.className = "J-Ke n0";
-    uA.href = url;
-    uA.target = "_top";
-    uA.setAttribute("aria-label", "Unread");
-    // Anchor hidden from tab order; container is the focusable link
-    uA.setAttribute("tabindex", "-1");
-    uA.setAttribute("aria-hidden", "true");
-    uA.setAttribute("draggable", "false");
-    uA.textContent = label;
-
-    // Make the whole row accessible as a link
-    uMain.setAttribute("role", "link");
-    uMain.setAttribute("tabindex", "0");
-    uMain.setAttribute("aria-label", "Unread");
-    uMain.addEventListener("click", function (e) {
-      e.preventDefault();
-      window.location.href = uA.href;
-    });
-    uMain.addEventListener("keydown", function (e) {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        window.location.href = uA.href;
-      }
-    });
-
-    uSpan.appendChild(uA);
-    var uRight = document.createElement("div");
-    uRight.className = "nL aif";
-
-    uWrap.appendChild(uSpan);
-    uInner2.appendChild(uIcon);
-    uInner2.appendChild(uWrap);
-    uInner2.appendChild(uRight);
-    uInner1.appendChild(uInner2);
-    uMain.appendChild(uInner1);
-
-    return uMain;
-  }
-
-  function buildYellowRow() {
-    var base = window.location.origin + window.location.pathname;
-    var active = isActive("#search/has:yellow-star");
-
-    var yMain = document.createElement("div");
-    yMain.id = YELLOW_ID;
-    yMain.className = "aim";
-
-    var yInner1 = document.createElement("div");
-    yInner1.id = YELLOW_INNER_ID;
-    yInner1.className = "TO aS3";
-    yInner1.setAttribute("data-tooltip", "Yellow Star");
-    yInner1.setAttribute("data-tooltip-align", "r");
-
-    var yInner2 = document.createElement("div");
-    yInner2.className = "TN UKr6le"; // generic; avoids Gmail special-casing
-
-    var yIcon = document.createElement("div");
-    yIcon.className = "qj bgs";
-    // Remove Gmail's sprite background so only our SVG shows
-    yIcon.style.background = "none";
-    yIcon.style.backgroundImage = "none";
-    // Center the SVG within the qj box
-    yIcon.style.display = "flex";
-    yIcon.style.alignItems = "center";
-    yIcon.style.justifyContent = "center";
-
-    // Inline SVG star (use currentColor)
-    var svgNS = "http://www.w3.org/2000/svg";
-    var svg = document.createElementNS(svgNS, "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("width", "18");
-    svg.setAttribute("height", "18");
-    var path = document.createElementNS(svgNS, "path");
-    path.setAttribute(
-      "d",
-      "M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"
-    );
-    path.setAttribute("fill", "currentColor");
-    svg.appendChild(path);
-    yIcon.appendChild(svg);
-    // Theme-aware color via CSS var fallback
-    yIcon.style.color = 'var(--bgs-icon, #454746)';
-
-    var yWrap = document.createElement("div");
-    yWrap.className = "aio UKr6le";
-    var ySpan = document.createElement("span");
-    ySpan.className = "nU";
-
-    var yA = document.createElement("a");
-    yA.className = "J-Ke n0";
-    yA.href = base + "#search/has%3Ayellow-star";
-    yA.target = "_top";
-    yA.setAttribute("aria-label", "Yellow Star");
-    // Anchor hidden from tab order; container is the focusable link
-    yA.setAttribute("tabindex", "-1");
-    yA.setAttribute("aria-hidden", "true");
-    yA.setAttribute("draggable", "false");
-    yA.textContent = "Yellow";
-
-    // Make the whole row accessible as a link
-    yMain.setAttribute("role", "link");
-    yMain.setAttribute("tabindex", "0");
-    yMain.setAttribute("aria-label", "Yellow Star");
-    yMain.addEventListener("click", function (e) {
-      e.preventDefault();
-      window.location.href = yA.href;
-    });
-    yMain.addEventListener("keydown", function (e) {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        window.location.href = yA.href;
-      }
-    });
-
-    ySpan.appendChild(yA);
-    var yRight = document.createElement("div");
-    yRight.className = "nL aif";
-
-    yWrap.appendChild(ySpan);
-    yInner2.appendChild(yIcon);
-    yInner2.appendChild(yWrap);
-    yInner2.appendChild(yRight);
-    yInner1.appendChild(yInner2);
-    yMain.appendChild(yInner1);
-
-    if (active) {
-      yMain.classList.add("ain");
-      yInner1.classList.add("nZ", "aiq");
+  // Icon glyph (svg star / unread envelope, or a color dot). Shared by sidebar rows and tabs.
+  function buildGlyph(item, size) {
+    var kind = item.icon === "star" || item.icon === "unread" ? item.icon : "dot";
+    var g;
+    if (kind === "dot") {
+      g = document.createElement("span");
+      g.className = "bgs-dot";
+    } else {
+      var svgNS = "http://www.w3.org/2000/svg";
+      g = document.createElementNS(svgNS, "svg");
+      g.setAttribute("viewBox", "0 0 24 24");
+      g.setAttribute("width", String(size));
+      g.setAttribute("height", String(size));
+      var path = document.createElementNS(svgNS, "path");
+      path.setAttribute("d", SVG_PATHS[kind]);
+      path.setAttribute("fill", "currentColor");
+      g.appendChild(path);
     }
-    return yMain;
+    g.classList.add("bgs-glyph");
+    g.style.color = item.color || "var(--bgs-icon, #454746)";
+    return g;
   }
 
-  function buildWhiteStarIcon() {
-    var yIcon = document.createElement("div");
-    yIcon.className = "qj bgs";
-    yIcon.style.background = "none";
-    yIcon.style.backgroundImage = "none";
-    yIcon.style.display = "flex";
-    yIcon.style.alignItems = "center";
-    yIcon.style.justifyContent = "center";
-    var svgNS = "http://www.w3.org/2000/svg";
-    var svg = document.createElementNS(svgNS, "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("width", "18");
-    svg.setAttribute("height", "18");
-    var path = document.createElementNS(svgNS, "path");
-    path.setAttribute(
-      "d",
-      "M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"
-    );
-    path.setAttribute("fill", "currentColor");
-    svg.appendChild(path);
-    yIcon.appendChild(svg);
-    yIcon.style.color = 'var(--bgs-icon, #454746)';
-    return yIcon;
+  function buildIcon(item) {
+    var icon = document.createElement("div");
+    icon.className = "qj";
+    if (item.icon === "unread") return icon; // Gmail default sprite box, matches original Unread row
+    icon.classList.add("bgs");
+    icon.style.background = "none";
+    icon.style.backgroundImage = "none";
+    icon.style.display = "flex";
+    icon.style.alignItems = "center";
+    icon.style.justifyContent = "center";
+    icon.appendChild(buildGlyph(item, 18));
+    return icon;
   }
 
-  function recolorCustomIcons() {
-    try {
-      applyIconThemeVar();
-    } catch (e) {}
-  }
-
-  function buildStarRow(mainId, innerId, labelText, tooltip, hashFrag) {
-    var base = window.location.origin + window.location.pathname;
-    var active = isActive(hashFrag);
+  function buildSidebarRow(item) {
+    var active = itemActive(item);
 
     var m = document.createElement("div");
-    m.id = mainId;
-    m.className = "aim";
+    m.id = ROW_PREFIX + item.id;
+    m.className = active ? "aim ain" : "aim";
 
     var i1 = document.createElement("div");
-    i1.id = innerId;
-    i1.className = "TO aS3";
-    i1.setAttribute("data-tooltip", tooltip);
+    i1.className = active ? "TO aS3 nZ aiq" : "TO aS3";
+    i1.setAttribute("data-tooltip", item.name);
     i1.setAttribute("data-tooltip-align", "r");
 
     var i2 = document.createElement("div");
     i2.className = "TN UKr6le";
-    var icon = buildWhiteStarIcon();
+
+    var icon = buildIcon(item);
+
     var wrap = document.createElement("div");
     wrap.className = "aio UKr6le";
     var span = document.createElement("span");
@@ -351,28 +166,26 @@
 
     var a = document.createElement("a");
     a.className = "J-Ke n0";
-    a.href =
-      base + "#search/" + encodeURIComponent(hashFrag.slice("#search/".length));
+    a.href = searchHash(item.query);
     a.target = "_top";
-    a.setAttribute("aria-label", tooltip);
+    a.setAttribute("aria-label", item.name);
     // Anchor hidden from tab order; container is the focusable link
     a.setAttribute("tabindex", "-1");
     a.setAttribute("aria-hidden", "true");
     a.setAttribute("draggable", "false");
-    a.textContent = labelText;
+    a.textContent = item.name;
 
-    // Make the whole row accessible as a link
     m.setAttribute("role", "link");
     m.setAttribute("tabindex", "0");
-    m.setAttribute("aria-label", tooltip);
+    m.setAttribute("aria-label", item.name);
     m.addEventListener("click", function (e) {
       e.preventDefault();
-      window.location.href = a.href;
+      window.location.hash = a.hash;
     });
     m.addEventListener("keydown", function (e) {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        window.location.href = a.href;
+        window.location.hash = a.hash;
       }
     });
 
@@ -386,23 +199,7 @@
     i2.appendChild(right);
     i1.appendChild(i2);
     m.appendChild(i1);
-
-    if (active) {
-      m.classList.add("ain");
-      i1.classList.add("nZ", "aiq");
-    }
     return m;
-  }
-
-  function insertAtIndex(list, row, index) {
-    const kids = list ? list.children : null;
-    if (!kids) {
-      list.appendChild(row);
-      return;
-    }
-    const target = kids[index] || null;
-    if (target) list.insertBefore(row, target);
-    else list.appendChild(row);
   }
 
   // Find the first user label row (top of the Labels section)
@@ -416,102 +213,43 @@
     return null;
   }
 
-  function lastCustomStarRow(list) {
-    if (!list) return null;
-    var set = new Set([UNREAD_ID, YELLOW_ID, RED_ID, GREEN_ID, BLUE_ID, PURPLE_ID]);
-    var kids = list.children ? Array.from(list.children) : [];
-    for (var i = kids.length - 1; i >= 0; i--) {
-      var el = kids[i];
-      if (set.has(el.id)) return el;
-    }
-    return null;
+  function ourSidebarRows(list) {
+    return Array.from(list.children).filter(function (el) {
+      return el.id && el.id.indexOf(ROW_PREFIX) === 0;
+    });
   }
 
-  function insertUnread(list) {
-    if (document.getElementById(UNREAD_ID)) return;
-    var row = buildUnreadRow();
-    var topLabel = firstLabelRow(list);
-    if (topLabel) {
-      list.insertBefore(row, topLabel);
-    } else {
-      list.appendChild(row);
-    }
-  }
-
-  function insertYellow(list) {
-    if (document.getElementById(YELLOW_ID)) return;
-    insertStarAfter(list, buildYellowRow());
-  }
-
-  function keyToId(key) {
-    if (key === "unread") return UNREAD_ID;
-    if (key === "yellow") return YELLOW_ID;
-    if (key === "red") return RED_ID;
-    if (key === "green") return GREEN_ID;
-    if (key === "blue") return BLUE_ID;
-    if (key === "purple") return PURPLE_ID;
-    return null;
-  }
-
-  function insertByKey(list, key) {
-    if (key === "unread") insertUnread(list);
-    else if (key === "yellow") insertYellow(list);
-    else if (key === "red") insertRed(list);
-    else if (key === "green") insertGreen(list);
-    else if (key === "blue") insertBlue(list);
-    else if (key === "purple") insertPurple(list);
+  function sidebarSig(items) {
+    return items.map(function (it) { return it.id + ":" + it.name + ":" + (it.color || "") + ":" + it.query; }).join("|");
   }
 
   var isReconciling = false;
-
-  async function ensureRows() {
+  async function ensureSidebarRows() {
     if (isReconciling) return;
     var list = listRoot();
     if (!list) return;
     isReconciling = true;
     try {
-      var settings = await getSettings();
-      var order = (settings && settings.order) || DEFAULT_SETTINGS.order;
-      var enabled = (settings && settings.enabled) || DEFAULT_SETTINGS.enabled;
-      var desired = [];
-      for (var i = 0; i < order.length; i++) {
-        var k = order[i];
-        if (enabled[k]) desired.push(k);
-      }
+      var items = await getItems();
+      var desired = items.filter(function (it) {
+        return it.enabled && (it.placement === "sidebar" || it.placement === "both") && it.query;
+      });
 
-      // Remove disabled rows, if any are present
-      var known = DEFAULT_SETTINGS.order;
-      for (var d = 0; d < known.length; d++) {
-        var keyd = known[d];
-        if (enabled[keyd]) continue;
-        var idd = keyToId(keyd);
-        var eld = idd && document.getElementById(idd);
-        if (eld && eld.parentNode === list) {
-          eld.parentNode.removeChild(eld);
-        }
+      // If the set/content changed, rebuild from scratch (rare: options edits)
+      var existing = ourSidebarRows(list);
+      var existingSig = existing.map(function (el) { return el.getAttribute("data-bgs-sig"); }).join("|");
+      var want = desired.map(function (it) { return it.id + ":" + it.name + ":" + (it.color || "") + ":" + it.query; });
+      if (existingSig !== want.join("|")) {
+        existing.forEach(function (el) { el.remove(); });
+        var topLabel = firstLabelRow(list);
+        desired.forEach(function (it, i) {
+          var row = buildSidebarRow(it);
+          row.setAttribute("data-bgs-sig", want[i]);
+          if (topLabel) list.insertBefore(row, topLabel);
+          else list.appendChild(row);
+        });
       }
-
-      // Ensure existence
-      for (var j = 0; j < desired.length; j++) {
-        var key = desired[j];
-        var id = keyToId(key);
-        if (!id) continue;
-        if (!document.getElementById(id)) insertByKey(list, key);
-      }
-
-      // Reorder by moving existing nodes before the first user label
-      var topLabel = firstLabelRow(list);
-      for (var m = 0; m < desired.length; m++) {
-        var key2 = desired[m];
-        var id2 = keyToId(key2);
-        var el = document.getElementById(id2);
-        if (el && el.parentNode === list) {
-          if (topLabel) list.insertBefore(el, topLabel);
-          else list.appendChild(el);
-        }
-      }
-      // Ensure theme-aware icon color after any insert/reorder
-      recolorCustomIcons();
+      applyIconThemeVar();
     } catch (e) {
       // swallow to avoid impacting page
     } finally {
@@ -519,173 +257,243 @@
     }
   }
 
-  var ensureRowsDebounced = debounce(ensureRows, 300);
-
-  function insertStarAfter(list, newRow) {
-    var tail = lastCustomStarRow(list);
-    if (tail && tail.nextSibling) list.insertBefore(newRow, tail.nextSibling);
-    else if (tail) list.appendChild(newRow);
-    else {
-      var topLabel = firstLabelRow(list);
-      if (topLabel) list.insertBefore(newRow, topLabel);
-      else list.appendChild(newRow);
-    }
+  async function refreshActiveStates() {
+    var items = await getItems();
+    items.forEach(function (it) {
+      var el = document.getElementById(ROW_PREFIX + it.id);
+      if (!el) return;
+      var active = itemActive(it);
+      el.classList.toggle("ain", active);
+      var inner = el.firstElementChild;
+      if (inner) {
+        inner.classList.toggle("nZ", active);
+        inner.classList.toggle("aiq", active);
+      }
+    });
   }
 
-  function insertRed(list) {
-    if (!document.getElementById(RED_ID))
-      insertStarAfter(
-        list,
-        buildStarRow(
-          RED_ID,
-          RED_INNER_ID,
-          "Red",
-          "Red Star",
-          "#search/has:red-star"
-        )
-      );
-  }
-  function insertGreen(list) {
-    if (!document.getElementById(GREEN_ID))
-      insertStarAfter(
-        list,
-        buildStarRow(
-          GREEN_ID,
-          GREEN_INNER_ID,
-          "Green",
-          "Green Star",
-          "#search/has:green-star"
-        )
-      );
-  }
-  function insertBlue(list) {
-    if (!document.getElementById(BLUE_ID))
-      insertStarAfter(
-        list,
-        buildStarRow(
-          BLUE_ID,
-          BLUE_INNER_ID,
-          "Blue",
-          "Blue Star",
-          "#search/has:blue-star"
-        )
-      );
-  }
-  function insertPurple(list) {
-    if (!document.getElementById(PURPLE_ID))
-      insertStarAfter(
-        list,
-        buildStarRow(
-          PURPLE_ID,
-          PURPLE_INNER_ID,
-          "Purple",
-          "Purple Star",
-          "#search/has:purple-star"
-        )
-      );
+  // ---------------------------------------------------------------------------
+  // Inbox tabs
+  // Native strip markup (observed, Gmail 2026):
+  //   div.aKh > table.aKk > tbody > tr.aAA[role=tablist]
+  //     > td.aRz.J-KU[role=heading] > div.aAy[role=tab] (+.J-KU-KO when selected)
+  //       > div.aKu.aKo.aKq, div.aKo, div.aKu.aKo.aKr, div.aKp (icon slot),
+  //         div.aKw > div.aKy > div.aKx > div.aKz (label), div.aKv ; div.aKn ; div.aKs
+  // Gmail only renders the strip when >=1 category besides Primary is enabled.
+  // When it is absent we render the same markup ourselves (#bgs-strip) so Gmail's
+  // own CSS styles it, and keep it on inbox + our search views.
+  // ---------------------------------------------------------------------------
+
+  function el(tag, cls) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    return e;
   }
 
-  function refreshActiveStates() {
-    var activeUnread = isActive("#search/is:unread");
-    var uInner = document.getElementById(UNREAD_INNER_ID);
-    var uMain = document.getElementById(UNREAD_ID);
-    if (uInner && uMain) {
-      uMain.className = activeUnread ? "aim ain" : "aim";
-      uInner.className = activeUnread ? "TO aS3 nZ aiq" : "TO aS3";
-    }
+  // Build one <td> tab cell. opts: { hash, active, iconClass, id }
+  function buildTabCell(item, opts) {
+    opts = opts || {};
+    var active = !!opts.active;
+    var hash = opts.hash || searchHash(item.query);
 
-    var activeYellow = isActive("#search/has:yellow-star");
-    var yInner = document.getElementById(YELLOW_INNER_ID);
-    var yMain = document.getElementById(YELLOW_ID);
-    if (yInner && yMain) {
-      yMain.classList.toggle("ain", activeYellow);
-      yInner.classList.toggle("nZ", activeYellow);
-      yInner.classList.toggle("aiq", activeYellow);
-    }
+    var td = el("td", "aRz J-KU bgs-td");
+    td.setAttribute("role", "heading");
+    td.setAttribute("aria-level", "3");
 
-    var redActive = isActive("#search/has:red-star");
-    var rInner = document.getElementById(RED_INNER_ID);
-    var rMain = document.getElementById(RED_ID);
-    if (rInner && rMain) {
-      rMain.classList.toggle("ain", redActive);
-      rInner.classList.toggle("nZ", redActive);
-      rInner.classList.toggle("aiq", redActive);
-    }
+    var tab = el("div", "aAy " + TAB_CLASS + (active ? " J-KU-KO bgs-tab-active" : "") + (opts.iconClass ? " " + opts.iconClass + "-aLe" : ""));
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("tabindex", "0");
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+    tab.setAttribute("aria-label", item.name);
+    tab.setAttribute("data-bgs-id", opts.id || item.id);
+    if (item.color) tab.style.setProperty("--bgs-tab-color", item.color);
 
-    var greenActive = isActive("#search/has:green-star");
-    var gInner = document.getElementById(GREEN_INNER_ID);
-    var gMain = document.getElementById(GREEN_ID);
-    if (gInner && gMain) {
-      gMain.classList.toggle("ain", greenActive);
-      gInner.classList.toggle("nZ", greenActive);
-      gInner.classList.toggle("aiq", greenActive);
-    }
+    tab.appendChild(el("div", "aKu aKo aKq"));
+    tab.appendChild(el("div", "aKo"));
+    tab.appendChild(el("div", "aKu aKo aKr"));
+    var iconSlot = el("div", "aKp" + (opts.iconClass ? " " + opts.iconClass + "-aLf" : ""));
+    if (!opts.iconClass) iconSlot.appendChild(buildGlyph(item, 20));
+    tab.appendChild(iconSlot);
 
-    var blueActive = isActive("#search/has:blue-star");
-    var bInner = document.getElementById(BLUE_INNER_ID);
-    var bMain = document.getElementById(BLUE_ID);
-    if (bInner && bMain) {
-      bMain.classList.toggle("ain", blueActive);
-      bInner.classList.toggle("nZ", blueActive);
-      bInner.classList.toggle("aiq", blueActive);
-    }
+    var w = el("div", "aKw"), y = el("div", "aKy"), x = el("div", "aKx");
+    var label = el("div", "aKz bgs-tab-label");
+    label.textContent = item.name;
+    label.setAttribute("data-tooltip", item.query || "");
+    label.setAttribute("data-tooltip-align", "t,l");
+    x.appendChild(label);
+    y.appendChild(x);
+    y.appendChild(el("div", "aKv"));
+    w.appendChild(y);
+    tab.appendChild(w);
+    tab.appendChild(el("div", "aKn"));
+    tab.appendChild(el("div", "aKs"));
 
-    var purpleActive = isActive("#search/has:purple-star");
-    var pInner = document.getElementById(PURPLE_INNER_ID);
-    var pMain = document.getElementById(PURPLE_ID);
-    if (pInner && pMain) {
-      pMain.classList.toggle("ain", purpleActive);
-      pInner.classList.toggle("nZ", purpleActive);
-      pInner.classList.toggle("aiq", purpleActive);
+    function go(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      window.location.hash = hash;
     }
-  }
-
-  async function boot() {
-    const list = await waitForStableTK();
-    if (!list) return;
-    var settings = await getSettings();
-    var order = settings.order || DEFAULT_SETTINGS.order;
-    var enabled = settings.enabled || DEFAULT_SETTINGS.enabled;
-    for (var idx = 0; idx < order.length; idx++) {
-      var key = order[idx];
-      if (!enabled[key]) continue;
-      if (key === "unread") insertUnread(list);
-      else if (key === "yellow") insertYellow(list);
-      else if (key === "red") insertRed(list);
-      else if (key === "green") insertGreen(list);
-      else if (key === "blue") insertBlue(list);
-      else if (key === "purple") insertPurple(list);
-    }
-    refreshActiveStates();
-    applyIconThemeVar();
-    // Events: keep active states and lightly reconcile
-    window.addEventListener("hashchange", function () {
-      refreshActiveStates();
-      ensureRowsDebounced();
-      recolorCustomIcons();
+    tab.addEventListener("click", go);
+    tab.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") go(e);
     });
 
-    // Apply a post-boot reconcile to catch late UI shifts
-    setTimeout(ensureRows, 1200);
-    setTimeout(recolorCustomIcons, 1300);
+    td.appendChild(tab);
+    return td;
+  }
+
+  // Inbox category strip only. (div[role=tablist] elsewhere is the right-side add-ons panel.)
+  function nativeTablist() {
+    var rows = document.querySelectorAll('table.aKk tr[role="tablist"]');
+    for (var i = 0; i < rows.length; i++) {
+      if (!rows[i].closest("#" + OWN_STRIP_ID)) return rows[i];
+    }
+    return null;
+  }
+
+  // Gmail positions its toolbar/chips with JS-computed fixed offsets; a resize
+  // makes it re-measure the main pane (including our .aKh strip).
+  function nudgeLayout() {
+    setTimeout(function () { window.dispatchEvent(new Event("resize")); }, 0);
+  }
+
+  function removeOwnStrip() {
+    var s = document.getElementById(OWN_STRIP_ID);
+    if (s) { s.remove(); nudgeLayout(); }
+  }
+  function removeInjectedTabs() {
+    document.querySelectorAll("td.bgs-td").forEach(function (td) {
+      if (!td.closest("#" + OWN_STRIP_ID)) td.remove();
+    });
+  }
+
+  function onInbox() {
+    return canonicalHash().indexOf("#inbox") === 0;
+  }
+
+  function tabsSig(tabItems) {
+    return tabItems
+      .map(function (it) {
+        return it.id + ":" + it.name + ":" + (it.color || "") + ":" + it.query + ":" + (itemActive(it) ? 1 : 0);
+      })
+      .join("|");
+  }
+
+  async function ensureTabs() {
+    var items = await getItems();
+    var tabItems = items.filter(function (it) {
+      return it.enabled && (it.placement === "tab" || it.placement === "both") && it.query;
+    });
+    if (!tabItems.length) {
+      removeInjectedTabs();
+      removeOwnStrip();
+      return;
+    }
+
+    var native = nativeTablist();
+    if (native) {
+      removeOwnStrip();
+      var sig = tabsSig(tabItems);
+      if (native.getAttribute("data-bgs-sig") === sig) return; // idempotent
+      removeInjectedTabs();
+      tabItems.forEach(function (it) {
+        native.appendChild(buildTabCell(it, { active: itemActive(it) }));
+      });
+      native.setAttribute("data-bgs-sig", sig);
+      return;
+    }
+
+    // No native strip. Show ours on the inbox and on our own search views only.
+    var anyActive = tabItems.some(itemActive);
+    if (!anyActive && !onInbox()) {
+      removeOwnStrip();
+      return;
+    }
+    var main = document.querySelector('div[role="main"]');
+    if (!main) return;
+    var sig2 = "own:" + (onInbox() ? 1 : 0) + ":" + tabsSig(tabItems);
+    var strip = document.getElementById(OWN_STRIP_ID);
+    if (strip && strip.getAttribute("data-bgs-sig") === sig2 && main.contains(strip)) return;
+    removeOwnStrip();
+
+    strip = el("div", "aKh");
+    strip.id = OWN_STRIP_ID;
+    strip.setAttribute("data-bgs-sig", sig2);
+    var table = el("table", "aKk"), tbody = el("tbody"), tr = el("tr", "aAA J-KU-Jg J-KU-Jg-K9");
+    tr.setAttribute("role", "tablist");
+    tr.appendChild(
+      buildTabCell(
+        { id: "__primary", name: "Primary", query: "", color: null },
+        { hash: "#inbox", active: onInbox(), iconClass: "aIf", id: "__primary" }
+      )
+    );
+    tabItems.forEach(function (it) {
+      tr.appendChild(buildTabCell(it, { active: itemActive(it) }));
+    });
+    tbody.appendChild(tr);
+    table.appendChild(tbody);
+    strip.appendChild(table);
+    main.insertBefore(strip, main.firstChild);
+    nudgeLayout();
+  }
+
+  // Gmail rebuilds the main pane asynchronously after navigation; retry a few times.
+  function ensureTabsWithRetries() {
+    [0, 300, 900, 1800].forEach(function (ms) {
+      setTimeout(ensureTabs, ms);
+    });
+  }
+
+
+  // ---------------------------------------------------------------------------
+  // Boot
+  // ---------------------------------------------------------------------------
+
+  var reconcileDebounced = debounce(function () {
+    ensureSidebarRows();
+    refreshActiveStates();
+    ensureTabsWithRetries();
+  }, 200);
+
+  async function boot() {
+    var list = await waitForStableTK();
+    if (!list) return;
+    await ensureSidebarRows();
+    await refreshActiveStates();
+    applyIconThemeVar();
+    ensureTabsWithRetries();
+
+    window.addEventListener("hashchange", function () {
+      refreshActiveStates();
+      ensureSidebarRows();
+      ensureTabsWithRetries();
+      applyIconThemeVar();
+    });
+
+    // Post-boot reconcile to catch late UI shifts
+    setTimeout(function () {
+      ensureSidebarRows();
+      ensureTabs();
+      applyIconThemeVar();
+    }, 1200);
+
+    // Guard: Gmail occasionally rebuilds the tab strip without a hashchange.
+    // ponytail: cheap 3s poll instead of a MutationObserver on the whole main pane.
+    setInterval(ensureTabs, 3000);
 
     // Live-update on options changes
     try {
       if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.onChanged) {
         chrome.storage.onChanged.addListener(function (changes, area) {
-          if (area === "sync" && changes && changes[STORAGE_KEY]) {
-            ensureRowsDebounced();
-            refreshActiveStates();
+          if (area === "sync" && changes && changes[BGS.STORAGE_KEY]) {
+            invalidateSettings();
+            reconcileDebounced();
           }
         });
       }
     } catch (e) {}
   }
 
-  if (
-    document.readyState === "complete" ||
-    document.readyState === "interactive"
-  )
-    boot();
+  if (document.readyState === "complete" || document.readyState === "interactive") boot();
   else window.addEventListener("load", boot, { once: true });
 })();

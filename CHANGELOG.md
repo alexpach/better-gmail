@@ -2,6 +2,18 @@ Changelog
 
 All notable changes to Better Gmail Sidebar will be documented here.
 
+1.2.2 (Search result visibility)
+- Fixed an overlap with Simplify Gmail's Trash or Spam notice that hid the last search result until hover.
+
+1.2.1 (Gmail navigation)
+- Sidebar shortcuts, custom tabs, and Primary now change only the URL fragment, preserving Gmail account and query parameters.
+
+1.2.0 — Custom inbox tabs
+- New: custom inbox tabs next to Gmail's Primary/Promotions strip. Each item has a name, Gmail search query, color accent, and a placement selector (Sidebar or Tab).
+- New: unified Options list — the existing Unread/star rows and new custom items live in one list with add, delete (customs), color, query editing, and drag reorder. Presets included (stars, Unread, Attachments, Last 7 days, Inbox unread).
+- New: on search views (where Gmail hides its tab strip) the extension renders its own strip with a Primary link back to the inbox, so custom tabs stay reachable.
+- Internal: settings model v2 with automatic migration from v1; shared `settings.js`; sidebar row builders unified into one generic renderer.
+
 1.1.2 — Theming + hygiene
 - Theming: icons use CSS variable `--bgs-icon` with automatic light/dark contrast fallback (white on dark, #454746 on light).
 - Code hygiene: add minimal ESLint + Prettier configs (no build step required).
