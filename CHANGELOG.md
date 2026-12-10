@@ -2,6 +2,9 @@ Changelog
 
 All notable changes to Better Gmail Sidebar will be documented here.
 
+1.3.0 (Unread keyboard shortcut)
+- Press `g` then `u` to open the unread search in the current Gmail account.
+
 1.2.2 (Search result visibility)
 - Fixed an overlap with Simplify Gmail's Trash or Spam notice that hid the last search result until hover.
 

@@ -20,6 +20,35 @@
   function searchHash(query) {
     return "#search/" + encodeURIComponent(query);
   }
+
+  var unreadShortcutDeadline = 0;
+  function resetUnreadShortcut() {
+    unreadShortcutDeadline = 0;
+  }
+
+  window.addEventListener("blur", resetUnreadShortcut);
+  window.addEventListener("focusin", resetUnreadShortcut, true);
+  window.addEventListener("pointerdown", resetUnreadShortcut, true);
+  window.addEventListener("keydown", function (event) {
+    var pending = performance.now() < unreadShortcutDeadline;
+    resetUnreadShortcut();
+    if (event.key !== "g" && event.key !== "u") return;
+    if (event.repeat || event.isComposing || event.ctrlKey || event.altKey ||
+        event.metaKey || event.shiftKey || event.defaultPrevented) return;
+    var target = event.composedPath()[0];
+    if (target instanceof Element && (target.isContentEditable ||
+        target.closest('input, textarea, select, [role="textbox"], [role="combobox"], [role="searchbox"]'))) return;
+
+    if (event.key === "g") {
+      // Gmail also needs the prefix for its own shortcuts, including g then i.
+      unreadShortcutDeadline = performance.now() + 1000;
+    } else if (pending) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      window.location.hash = searchHash("is:unread");
+    }
+  }, true);
+
   function itemActive(item) {
     return !!item.query && canonicalHash() === "#search/" + item.query;
   }

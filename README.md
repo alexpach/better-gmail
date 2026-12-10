@@ -4,7 +4,7 @@ A minimal Chrome extension that adds quick-access rows to the Gmail left sidebar
 
 Features
 
-- Unread: one-click filter to show unread messages.
+- Open Unread from the sidebar or press `g` then `u` within one second while outside a text field.
 - Star colors: shortcuts for Yellow, Red, Green, Blue, and Purple stars.
 - Options: Chrome Settings–style page to enable/disable items and drag to reorder; changes apply instantly; includes Reset to defaults. Robust to additional star types.
 - Accessibility: rows are focusable and activate via Enter/Space.
